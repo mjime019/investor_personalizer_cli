@@ -1,0 +1,7 @@
+build
+sample
+*.xlsx
+*.tsv
+*.csv
+*.zip
+.env

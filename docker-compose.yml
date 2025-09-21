@@ -1,0 +1,10 @@
+services:
+  personalizer-ui:
+    build: .
+    env_file: .env
+    working_dir: /app
+    volumes:
+      - .:/app
+    ports:
+      - "8501:8501"
+    command: bash -lc "streamlit run ui/app.py --server.port=8501 --server.address=0.0.0.0"
