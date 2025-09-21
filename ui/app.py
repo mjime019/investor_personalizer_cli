@@ -277,9 +277,9 @@ def run_all_batches_consolidated(deal_df, targets_df, batch_size, settings, tmpd
 # ---- Sidebar controls ----
 with st.sidebar:
     st.markdown("### Settings")
-    st.caption("Use `.env` for keys. SITE_ONLY mode works without a Bing key.")
+    st.caption("Use `.env` for keys. SITE_ONLY mode works without external APIs.")
     batch_size = st.number_input("Batch size", min_value=1, max_value=20, value=5, step=1)
-    source_mode = st.selectbox("Source mode", ["SITE_ONLY", "BING", "SERPAPI"], index=0)
+    source_mode = st.selectbox("Source mode", ["SITE_ONLY", "SERPAPI", "APIFY_SERP", "APIFY_CRAWL"], index=0)
     consolidated = st.checkbox("Consolidate outputs", value=True)
     
     # LLM toggle with session state persistence
@@ -295,9 +295,9 @@ settings.search_mode = source_mode  # <- apply the UI choice
 settings.use_llm_in_enrich = bool(use_llm_enrich)
 
 # Status banner – now the variable exists
-has_bing = bool(settings.bing_key)
 has_serp = bool(settings.serpapi_key)
-st.info(f"LLM in Enrich: {'ON' if settings.use_llm_in_enrich else 'OFF'} • Source: {settings.search_mode} • BingKey={'yes' if has_bing else 'no'} • SerpAPIKey={'yes' if has_serp else 'no'}")
+has_apify = bool(settings.apify_token)
+st.info(f"LLM in Enrich: {'ON' if settings.use_llm_in_enrich else 'OFF'} • Source: {settings.search_mode} • SerpAPI={'yes' if has_serp else 'no'} • Apify={'yes' if has_apify else 'no'}")
 
 st.markdown("#### 1) Upload your Excel template (DealContext + Targets_Minimal)")
 uploaded = st.file_uploader("Choose the Excel file (v2 template)", type=["xlsx"])
@@ -428,6 +428,19 @@ else:
                 data=df_to_xlsx_bytes(df_copy, sheet_name="Copy"),
                 file_name=f"{selected_firm}_Test_Copy.xlsx",
             )
+
+# -------------------------
+# Diagnostics: Test external source for one firm
+# -------------------------
+with st.expander("Diagnostics • Test external source for one firm"):
+    test_firm = st.selectbox("Pick firm", sorted(targets["firm_name"].dropna().astype(str).unique()))
+    if st.button("Test external links"):
+        sub = targets[targets["firm_name"].astype(str) == test_firm].iloc[0].to_dict()
+        from investor_personalizer_cli.search import pick_links_for_firm
+        links = pick_links_for_firm(sub.get("firm_name",""), sub.get("website",""), settings)
+        st.write(f"Mode: {settings.search_mode} • Links found: {len(links)}")
+        for u in links[:10]:
+            st.write(u)
 
 st.success(f"Loaded {len(targets)} targets.")
 st.dataframe(targets.head(10), use_container_width=True)

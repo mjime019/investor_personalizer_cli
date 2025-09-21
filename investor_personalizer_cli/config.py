@@ -12,9 +12,16 @@ class Settings(BaseModel):
   http_timeout_secs: int = int(os.getenv('HTTP_TIMEOUT_SECS','30'))
   llm_batch_size: int = int(os.getenv('LLM_BATCH_SIZE','1'))
   max_concurrency: int = int(os.getenv('MAX_CONCURRENCY','5'))
-  search_mode: str = os.getenv('SEARCH_MODE','SITE_ONLY').upper()
+  search_mode: str = os.getenv("SEARCH_MODE", "SITE_ONLY").upper()  # SITE_ONLY | SERPAPI | APIFY_SERP | APIFY_CRAWL
   use_llm_in_enrich: bool = os.getenv('USE_LLM_IN_ENRICH','0') in ('1','true','True','YES')
   allow_partial_batch: bool = os.getenv('ALLOW_PARTIAL_BATCH','1') in ('1','true','True','YES')
-  bing_key: str | None = os.getenv('BING_SEARCH_API_KEY')
-  bing_endpoint: str = os.getenv('BING_SEARCH_ENDPOINT','https://api.bing.microsoft.com/v7.0/search')
-  serpapi_key: str | None = os.getenv('SERPAPI_API_KEY')
+  serpapi_key: str | None = os.getenv("SERPAPI_API_KEY")
+
+  # Apify
+  apify_token: str | None = os.getenv("APIFY_TOKEN")
+  apify_timeout_secs: int = int(os.getenv("APIFY_TIMEOUT_SECS", "60"))
+  apify_serp_actor_id: str = os.getenv("APIFY_SERP_ACTOR_ID", "apify/google-search-scraper")
+  apify_crawl_actor_id: str = os.getenv("APIFY_CRAWL_ACTOR_ID", "apify/website-content-crawler")
+  apify_serp_max_results: int = int(os.getenv("APIFY_SERP_MAX_RESULTS", "20"))
+  apify_crawl_max_pages: int = int(os.getenv("APIFY_CRAWL_MAX_PAGES", "10"))
+  apify_crawl_max_depth: int = int(os.getenv("APIFY_CRAWL_MAX_DEPTH", "2"))

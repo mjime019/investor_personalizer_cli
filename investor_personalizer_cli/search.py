@@ -1,4 +1,4 @@
-import httpx, tldextract, re, math
+import httpx, tldextract, re, math, time, json
 from typing import List
 from bs4 import BeautifulSoup
 from .config import Settings
@@ -90,36 +90,6 @@ def _press_ok(url: str) -> bool:
   d=_domain(url)
   return any(d.endswith(w) for w in PRESS_WHITELIST)
 
-def bing_search(firm: str, website: str, settings: Settings) -> List[str]:
-    if not settings.bing_key: return []
-    # Prefer firm + JV/acquisition context; bias to last 24 months via freshness
-    q = f'"{firm}" (investment OR "joint venture" OR acquisition OR portfolio OR raises) (press OR news)'
-    try:
-        r = httpx.get(
-            settings.bing_endpoint,
-            params={"q": q, "count": 20, "mkt": "en-US", "freshness": "Year"},
-            headers={"Ocp-Apim-Subscription-Key": settings.bing_key, "User-Agent": "Mozilla/5.0"},
-            timeout=settings.http_timeout_secs
-        )
-        items = (r.json().get("webPages") or {}).get("value", [])
-        links = [it.get("url", "") for it in items if it.get("url")]
-        # score: whitelist first, then rest
-        scored = []
-        for u in links:
-            d = _domain(u)
-            score = 10 if _press_ok(u) else 1
-            # small boost if domain matches firm's registered domain (firms sometimes host press on subdomains)
-            score += 2 if website and _domain(website) and d.endswith(_domain(website)) else 0
-            scored.append((score, u))
-        scored.sort(reverse=True)
-        uniq, seen = [], set()
-        for _, u in scored:
-            if u not in seen:
-                seen.add(u); uniq.append(u)
-            if len(uniq) >= 10: break
-        return uniq
-    except Exception:
-        return []
 
 def serpapi_search(firm: str, website: str, settings: Settings) -> List[str]:
     if not settings.serpapi_key: return []
@@ -148,15 +118,112 @@ def serpapi_search(firm: str, website: str, settings: Settings) -> List[str]:
     except Exception:
         return []
 
+APIFY_BASE = "https://api.apify.com/v2"
+
+def _apify_run_sync(actor_id: str, token: str, payload: dict, timeout: int) -> list[dict]:
+    """
+    Run an actor synchronously and return dataset items (list of dicts).
+    """
+    url = f"{APIFY_BASE}/acts/{actor_id.replace('/','~')}/run-sync-get-dataset-items"
+    r = httpx.post(url, params={"token": token}, json=payload, timeout=timeout, headers={"User-Agent": "Mozilla/5.0"})
+    r.raise_for_status()
+    # Apify returns JSON array
+    return r.json() if r.text.strip().startswith("[") else []
+
+def apify_serp_search(firm: str, website: str, settings: Settings) -> list[str]:
+    if not settings.apify_token: return []
+    q = f'"{firm}" (investment OR "joint venture" OR acquisition OR portfolio OR raises) press'
+    payload = {
+        "queries": [q],
+        "maxPagesPerQuery": 1,
+        "maxResultsPerQuery": settings.apify_serp_max_results,
+        "countryCode": "us",
+        "languageCode": "en",
+        "includeUnfilteredResults": False
+    }
+    try:
+        items = _apify_run_sync(settings.apify_serp_actor_id, settings.apify_token, payload, settings.apify_timeout_secs)
+        links = []
+        # Known fields in apify/google-search-scraper items: url / link, title, snippet, source
+        for it in items:
+            url = it.get("url") or it.get("link")
+            if url: links.append(url)
+        # score/whitelist like before
+        scored = []
+        for u in links:
+            d = _domain(u)
+            score = 10 if _press_ok(u) else 1
+            if website and _domain(website) and d.endswith(_domain(website)): score += 2
+            scored.append((score, u))
+        scored.sort(reverse=True)
+        uniq, seen = [], set()
+        for _, u in scored:
+            if u not in seen:
+                seen.add(u); uniq.append(u)
+            if len(uniq) >= 10: break
+        return uniq
+    except Exception:
+        return []
+
+def apify_crawl_site(website: str, settings: Settings) -> list[str]:
+    """Crawl the firm site (and news/press pages) and return candidate URLs."""
+    if not settings.apify_token or not website:
+        return []
+    start = [{"url": website}]
+    # Optionally include common press endpoints as seeds
+    for path in ("/news", "/press", "/insights", "/media", "/investors", "/newsroom"):
+        start.append({"url": website.rstrip("/") + path})
+    payload = {
+        "startUrls": start,
+        "maxCrawlDepth": settings.apify_crawl_max_depth,
+        "maxPagesPerCrawl": settings.apify_crawl_max_pages,
+        "useSitemaps": True,
+        "crawlerType": "playwright:chrome",   # more robust
+        "maxConcurrency": 2,
+        "downloadMedia": False,
+        "useBrowser": "ALL",
+        "includeUrlGlobs": [],
+        "excludeUrlGlobs": [],
+        "pageFunction": "async function pageFunction(context) { return { url: context.request.url }; }"
+    }
+    try:
+        items = _apify_run_sync(settings.apify_crawl_actor_id, settings.apify_token, payload, settings.apify_timeout_secs)
+        urls = [it.get("url") for it in items if it.get("url")]
+        # keep firm site only
+        firm_dom = _domain(website) or ""
+        urls = [u for u in urls if _domain(u).endswith(firm_dom)]
+        # de-dup & keep likely news/deal pages first
+        scored = []
+        for u in urls:
+            sc = 0
+            if any(k in u for k in ("news","press","insights","story","investors","announcement")): sc += 2
+            scored.append((sc, u))
+        scored.sort(reverse=True)
+        uniq, seen = [], set()
+        for _, u in scored:
+            if u not in seen:
+                seen.add(u); uniq.append(u)
+            if len(uniq) >= 12: break
+        return uniq
+    except Exception:
+        return []
+
 def pick_links_for_firm(firm: str, website: str, settings: Settings) -> List[str]:
-  mode=settings.search_mode
-  site_links = site_only_links(website, settings)
-  press_links: List[str] = []
-  if mode=="BING": press_links = bing_search(firm, website, settings)
-  elif mode=="SERPAPI": press_links = serpapi_search(firm, website, settings)
-  # merge: prioritize press first, then firm links; keep order & unique
-  seen=set(); merged=[]
-  for u in press_links + site_links:
-    if u and u not in seen:
-      seen.add(u); merged.append(u)
-  return merged[:14]
+    # SITE_ONLY: just the site
+    if settings.search_mode == "SITE_ONLY":
+        return site_only_links(website, settings)
+
+    if settings.search_mode == "SERPAPI":
+        links = serpapi_search(firm, website, settings)
+        return links or site_only_links(website, settings)
+
+    if settings.search_mode == "APIFY_SERP":
+        links = apify_serp_search(firm, website, settings)
+        return links or site_only_links(website, settings)
+
+    if settings.search_mode == "APIFY_CRAWL":
+        links = apify_crawl_site(website, settings)
+        return links or site_only_links(website, settings)
+
+    # default fallback
+    return site_only_links(website, settings)
