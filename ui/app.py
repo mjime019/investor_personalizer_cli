@@ -295,10 +295,10 @@ settings.search_mode = source_mode  # <- apply the UI choice
 settings.use_llm_in_enrich = bool(use_llm_enrich)
 
 # Status banner – now the variable exists
-    has_serp = bool(settings.serpapi_key)
-    has_apify = bool(settings.apify_token)
-    intelligence_status = "ON" if settings.search_mode == "INTELLIGENT" else "OFF"
-    st.info(f"LLM in Enrich: {'ON' if settings.use_llm_in_enrich else 'OFF'} • Source: {settings.search_mode} • Intelligence: {intelligence_status} • SerpAPI={'yes' if has_serp else 'no'} • Apify={'yes' if has_apify else 'no'}")
+has_serp = bool(settings.serpapi_key)
+has_apify = bool(settings.apify_token)
+intelligence_status = "ON" if settings.search_mode == "INTELLIGENT" else "OFF"
+st.info(f"LLM in Enrich: {'ON' if settings.use_llm_in_enrich else 'OFF'} • Source: {settings.search_mode} • Intelligence: {intelligence_status} • SerpAPI={'yes' if has_serp else 'no'} • Apify={'yes' if has_apify else 'no'}")
 
 st.markdown("#### 1) Upload your Excel template (DealContext + Targets_Minimal)")
 uploaded = st.file_uploader("Choose the Excel file (v2 template)", type=["xlsx"])
