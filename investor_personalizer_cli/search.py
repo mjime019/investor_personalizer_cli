@@ -1,7 +1,8 @@
 import httpx, tldextract, re, math, time, json
-from typing import List
+from typing import List, Dict, Any
 from bs4 import BeautifulSoup
 from .config import Settings
+from .intelligence import SmartFilter, AutoFallback, analyze_url_content
 
 CANDIDATE_PATHS = [
   "/", "/news", "/press", "/press-releases", "/insights", "/updates", "/media",
@@ -209,21 +210,91 @@ def apify_crawl_site(website: str, settings: Settings) -> list[str]:
         return []
 
 def pick_links_for_firm(firm: str, website: str, settings: Settings) -> List[str]:
-    # SITE_ONLY: just the site
-    if settings.search_mode == "SITE_ONLY":
-        return site_only_links(website, settings)
-
-    if settings.search_mode == "SERPAPI":
-        links = serpapi_search(firm, website, settings)
-        return links or site_only_links(website, settings)
-
-    if settings.search_mode == "APIFY_SERP":
-        links = apify_serp_search(firm, website, settings)
-        return links or site_only_links(website, settings)
-
-    if settings.search_mode == "APIFY_CRAWL":
-        links = apify_crawl_site(website, settings)
-        return links or site_only_links(website, settings)
-
-    # default fallback
+    """Enhanced link picking with intelligence engine and auto-fallback."""
+    
+    # Initialize intelligence components
+    smart_filter = SmartFilter(settings)
+    auto_fallback = AutoFallback(settings)
+    
+    # Try different search modes with intelligent fallback
+    search_modes = [settings.search_mode]
+    
+    # Handle INTELLIGENT mode - use smart fallback chain
+    if settings.search_mode == "INTELLIGENT":
+        search_modes = ['SERPAPI', 'APIFY_SERP', 'APIFY_CRAWL', 'SITE_ONLY']
+    elif settings.search_mode != "SITE_ONLY":
+        # Add fallback chain for other modes
+        fallback_chain = ['SERPAPI', 'APIFY_SERP', 'APIFY_CRAWL', 'SITE_ONLY']
+        try:
+            current_index = fallback_chain.index(settings.search_mode)
+            search_modes.extend(fallback_chain[current_index + 1:])
+        except ValueError:
+            search_modes.extend(['SERPAPI', 'APIFY_SERP', 'APIFY_CRAWL', 'SITE_ONLY'])
+    
+    best_results = []
+    best_score = 0.0
+    
+    for mode in search_modes:
+        # Get raw results based on mode
+        raw_results = _get_raw_results(mode, firm, website, settings)
+        
+        if not raw_results:
+            continue
+        
+        # Convert to SearchResult objects
+        search_results = []
+        for result in raw_results:
+            if isinstance(result, str):  # Simple URL
+                search_results.append({
+                    'url': result,
+                    'title': '',
+                    'snippet': '',
+                    'source': mode,
+                    'score': 1.0
+                })
+            else:  # Dict with metadata
+                search_results.append({
+                    'url': result.get('url', result.get('link', '')),
+                    'title': result.get('title', ''),
+                    'snippet': result.get('snippet', ''),
+                    'source': mode,
+                    'score': result.get('score', 1.0)
+                })
+        
+        # Apply smart filtering and scoring
+        enhanced_results = smart_filter.filter_and_score_results(search_results, firm, website)
+        
+        # Check if we should continue with fallback
+        should_fallback, next_mode = auto_fallback.should_fallback(enhanced_results, mode)
+        
+        # Calculate average score for this mode
+        if enhanced_results:
+            avg_score = sum(r.final_score for r in enhanced_results) / len(enhanced_results)
+            if avg_score > best_score:
+                best_results = enhanced_results
+                best_score = avg_score
+        
+        # If we have good results, use them
+        if not should_fallback and enhanced_results:
+            break
+    
+    # Extract URLs from best results
+    if best_results:
+        return [r.url for r in best_results[:15]]  # Limit to top 15
+    
+    # Final fallback to site-only
     return site_only_links(website, settings)
+
+
+def _get_raw_results(mode: str, firm: str, website: str, settings: Settings) -> List[Any]:
+    """Get raw results from the specified search mode."""
+    if mode == "SITE_ONLY":
+        return site_only_links(website, settings)
+    elif mode == "SERPAPI":
+        return serpapi_search(firm, website, settings)
+    elif mode == "APIFY_SERP":
+        return apify_serp_search(firm, website, settings)
+    elif mode == "APIFY_CRAWL":
+        return apify_crawl_site(website, settings)
+    else:
+        return []

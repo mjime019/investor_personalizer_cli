@@ -12,7 +12,7 @@ class Settings(BaseModel):
   http_timeout_secs: int = int(os.getenv('HTTP_TIMEOUT_SECS','30'))
   llm_batch_size: int = int(os.getenv('LLM_BATCH_SIZE','1'))
   max_concurrency: int = int(os.getenv('MAX_CONCURRENCY','5'))
-  search_mode: str = os.getenv("SEARCH_MODE", "SITE_ONLY").upper()  # SITE_ONLY | SERPAPI | APIFY_SERP | APIFY_CRAWL
+  search_mode: str = os.getenv("SEARCH_MODE", "SITE_ONLY").upper()  # SITE_ONLY | SERPAPI | APIFY_SERP | APIFY_CRAWL | INTELLIGENT
   use_llm_in_enrich: bool = os.getenv('USE_LLM_IN_ENRICH','0') in ('1','true','True','YES')
   allow_partial_batch: bool = os.getenv('ALLOW_PARTIAL_BATCH','1') in ('1','true','True','YES')
   serpapi_key: str | None = os.getenv("SERPAPI_API_KEY")

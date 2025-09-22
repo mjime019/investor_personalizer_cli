@@ -279,7 +279,7 @@ with st.sidebar:
     st.markdown("### Settings")
     st.caption("Use `.env` for keys. SITE_ONLY mode works without external APIs.")
     batch_size = st.number_input("Batch size", min_value=1, max_value=20, value=5, step=1)
-    source_mode = st.selectbox("Source mode", ["SITE_ONLY", "SERPAPI", "APIFY_SERP", "APIFY_CRAWL"], index=0)
+    source_mode = st.selectbox("Source mode", ["SITE_ONLY", "SERPAPI", "APIFY_SERP", "APIFY_CRAWL", "INTELLIGENT"], index=0)
     consolidated = st.checkbox("Consolidate outputs", value=True)
     
     # LLM toggle with session state persistence
@@ -295,9 +295,10 @@ settings.search_mode = source_mode  # <- apply the UI choice
 settings.use_llm_in_enrich = bool(use_llm_enrich)
 
 # Status banner – now the variable exists
-has_serp = bool(settings.serpapi_key)
-has_apify = bool(settings.apify_token)
-st.info(f"LLM in Enrich: {'ON' if settings.use_llm_in_enrich else 'OFF'} • Source: {settings.search_mode} • SerpAPI={'yes' if has_serp else 'no'} • Apify={'yes' if has_apify else 'no'}")
+    has_serp = bool(settings.serpapi_key)
+    has_apify = bool(settings.apify_token)
+    intelligence_status = "ON" if settings.search_mode == "INTELLIGENT" else "OFF"
+    st.info(f"LLM in Enrich: {'ON' if settings.use_llm_in_enrich else 'OFF'} • Source: {settings.search_mode} • Intelligence: {intelligence_status} • SerpAPI={'yes' if has_serp else 'no'} • Apify={'yes' if has_apify else 'no'}")
 
 st.markdown("#### 1) Upload your Excel template (DealContext + Targets_Minimal)")
 uploaded = st.file_uploader("Choose the Excel file (v2 template)", type=["xlsx"])
@@ -432,15 +433,33 @@ else:
 # -------------------------
 # Diagnostics: Test external source for one firm
 # -------------------------
-with st.expander("Diagnostics • Test external source for one firm"):
-    test_firm = st.selectbox("Pick firm", sorted(targets["firm_name"].dropna().astype(str).unique()))
-    if st.button("Test external links"):
-        sub = targets[targets["firm_name"].astype(str) == test_firm].iloc[0].to_dict()
-        from investor_personalizer_cli.search import pick_links_for_firm
-        links = pick_links_for_firm(sub.get("firm_name",""), sub.get("website",""), settings)
-        st.write(f"Mode: {settings.search_mode} • Links found: {len(links)}")
-        for u in links[:10]:
-            st.write(u)
+    with st.expander("Diagnostics • Test external source for one firm"):
+        test_firm = st.selectbox("Pick firm", sorted(targets["firm_name"].dropna().astype(str).unique()))
+        if st.button("Test external links"):
+            sub = targets[targets["firm_name"].astype(str) == test_firm].iloc[0].to_dict()
+            from investor_personalizer_cli.search import pick_links_for_firm
+            from investor_personalizer_cli.intelligence import analyze_url_content
+            
+            links = pick_links_for_firm(sub.get("firm_name",""), sub.get("website",""), settings)
+            st.write(f"Mode: {settings.search_mode} • Links found: {len(links)}")
+            
+            # Show first few links
+            for i, u in enumerate(links[:5]):
+                st.write(f"{i+1}. {u}")
+                
+                # If intelligence mode, analyze the first link
+                if settings.search_mode == "INTELLIGENT" and i == 0:
+                    with st.spinner("Analyzing content..."):
+                        analysis = analyze_url_content(u, settings)
+                        if analysis:
+                            st.success(f"Content Type: {analysis.content_type}")
+                            st.info(f"Relevance Score: {analysis.relevance_score:.2f}")
+                            st.info(f"Deal Type: {analysis.deal_type}")
+                            if analysis.deal_size:
+                                st.info(f"Deal Size: {analysis.deal_size}")
+                            st.text(f"Summary: {analysis.summary}")
+                        else:
+                            st.warning("Could not analyze content")
 
 st.success(f"Loaded {len(targets)} targets.")
 st.dataframe(targets.head(10), use_container_width=True)
